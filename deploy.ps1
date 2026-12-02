@@ -111,7 +111,8 @@ if ($tagLookupExit -eq 0 -and $existing -and $existing -ne "None") {
 if ($dirty) { Write-Warning "You have uncommitted changes. The image will include them, but git won't record which code '$Tag' was built from." }
 
 Write-Step "Building $image"
-Invoke-Native { aws ecr get-login-password --region $Region | docker login --username AWS --password-stdin $registry } "docker login to ECR" | Out-Null
+# Pipe through cmd: Windows PowerShell 5.1 re-encodes native-to-native pipes, which corrupts the token (ECR answers 400).
+Invoke-Native { cmd /c "aws ecr get-login-password --region $Region | docker login --username AWS --password-stdin $registry" } "docker login to ECR" | Out-Null
 # Called directly (not through Invoke-Native) so the build output streams to the console.
 docker build --platform linux/amd64 -t $image .
 if ($LASTEXITCODE -ne 0) { throw "docker build failed (exit code $LASTEXITCODE)." }
