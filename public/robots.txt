@@ -1,0 +1,3 @@
+# Simventory is a private staff tool: keep it out of search engines.
+User-agent: *
+Disallow: /

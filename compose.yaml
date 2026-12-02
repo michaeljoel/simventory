@@ -1,0 +1,32 @@
+services:
+  db:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: simventory
+      POSTGRES_PASSWORD: simventory
+      POSTGRES_DB: simventory
+    ports:
+      - "5432:5432"
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U simventory -d simventory"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  app:
+    build: .
+    ports:
+      - "3000:3000"
+    environment:
+      DATABASE_URL: postgres://simventory:simventory@db:5432/simventory
+      SESSION_PASSWORD: ${SESSION_PASSWORD}
+      COOKIE_SECURE: "false"
+      # TZ: America/New_York      # optional: show times in your time zone
+    depends_on:
+      db:
+        condition: service_healthy
+
+volumes:
+  pgdata:

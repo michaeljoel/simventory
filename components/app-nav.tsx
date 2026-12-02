@@ -58,7 +58,7 @@ function NavLinks({
 }) {
   const { setOpenMobile } = useSidebar();
   return (
-    <SidebarMenu>
+    <SidebarMenu className="gap-1">
       {links.map(({ href, label, icon: Icon }) => (
         <SidebarMenuItem key={href}>
           <SidebarMenuButton
