@@ -2,7 +2,12 @@
 
 Simple inventory management for restaurants: track ingredients and supplies, see what's running low, order from suppliers and receive deliveries into stock.
 
-Built with **Next.js 16**, **PostgreSQL** (via Drizzle ORM), **shadcn/ui** and **Tailwind CSS 4**. It's designed to be packaged in a Docker container and deployed to **AWS ECS Fargate** with **Amazon RDS**. See **[CONTAINERIZE.md](CONTAINERIZE.md)** for the step-by-step guide.
+Built with **Next.js 16**, **PostgreSQL** (via Drizzle ORM), **shadcn/ui** and **Tailwind CSS 4**. It's designed to be packaged in a Docker container and deployed to **AWS ECS Fargate** with **Amazon RDS**, plus a scheduled **AWS Lambda** job that emails managers about late deliveries.
+
+Two step-by-step guides cover the AWS side:
+
+- **[CONTAINERIZE.md](CONTAINERIZE.md)**: Docker, Docker Compose, ECR, RDS, Secrets Manager, a load balancer and ECS Fargate
+- **[SERVERLESS.md](SERVERLESS.md)**: the order follow-up reminder, built with Lambda, SNS, Lambda destinations and EventBridge Scheduler
 
 ## Features
 
@@ -14,6 +19,7 @@ Built with **Next.js 16**, **PostgreSQL** (via Drizzle ORM), **shadcn/ui** and *
 | **Suppliers** | Contact details and notes, plus a one-click "new order" |
 | **Purchase orders** | Draft → sent → received. New orders are pre-filled with what's needed to bring low items back to par. Receiving adds stock in one transaction. |
 | **Users and roles** | **Managers** can do everything. **Staff** can view everything, adjust stock and receive deliveries. |
+| **Follow-up reminders** | Every weekday morning, a Lambda function finds orders sent to a supplier 3 or more days ago and still not received. It emails managers each supplier's contact details and a link to the order. Nothing is sent on days when no order is late. |
 
 "Low stock" means quantity on hand is at or below the item's **par level** (the amount you want on the shelf).
 
@@ -38,6 +44,18 @@ Demo logins created by the seed:
 
 Change these (or set `SEED_MANAGER_PASSWORD` / `SEED_STAFF_PASSWORD` before seeding) on anything that's reachable from the internet.
 
+### Or run everything in Docker
+
+[compose.yaml](compose.yaml) runs both the database and the app. Set `SESSION_PASSWORD` in your shell or `.env` first:
+
+```bash
+docker compose up -d --build                        # db on :5432, app on http://localhost:3000
+docker compose run --rm app node scripts/migrate.mjs
+docker compose run --rm app node scripts/seed.mjs
+```
+
+`docker compose down` stops everything; add `-v` to also delete the database. [CONTAINERIZE.md, Lesson 4](CONTAINERIZE.md#lesson-4-both-containers-with-docker-compose) explains the setup.
+
 ## Configuration
 
 All configuration comes from **environment variables**, so the same image runs anywhere:
@@ -51,6 +69,15 @@ All configuration comes from **environment variables**, so the same image runs a
 | `DATABASE_POOL_MAX` | no | Max database connections per container (default `10`) |
 | `TZ` | no | Time zone for dates shown in the app, e.g. `America/New_York` (containers default to UTC) |
 
+The follow-up Lambda functions have their own environment variables, set on each function in AWS:
+
+| Function | Variable | Description |
+|---|---|---|
+| `simventory-followup` | `DATABASE_URL` | Same connection string as the app |
+| `simventory-followup` | `OVERDUE_DAYS` | Days after sending before an order counts as late (default `3`; `0` lists every sent order, which helps when testing) |
+| `simventory-followup-notify` | `TOPIC_ARN` | The SNS topic that emails the managers |
+| `simventory-followup-notify` | `APP_URL` | Base URL of the app, used for the order links in the email |
+
 ## Scripts
 
 | Command | What it does |
@@ -63,6 +90,20 @@ All configuration comes from **environment variables**, so the same image runs a
 | `npm run db:generate` | After editing `db/schema.ts`: generates a new migration file |
 | `npm run db:studio` | Opens Drizzle Studio to browse the database |
 | `npm run lint` / `npm run typecheck` | Biome and TypeScript checks |
+| `npm run format` | Formats the code with Biome |
+| `npm run followup:local` | Runs the follow-up check against the database in `.env` and prints the late orders |
+| `npm run build:followup` / `npm run build:notify` | Bundles each Lambda function into a single file under `dist/` with esbuild |
+
+## Deploying
+
+Both scripts are PowerShell. They expect the AWS resources from the guides to exist already. The default region is `us-east-1`; pass `-Region` to change it.
+
+| Command | What it does |
+|---|---|
+| `.\deploy.ps1 -Tag v2` | Builds the image, pushes it to ECR, registers a new task definition revision, rolls out the ECS service and checks `/api/health` |
+| `.\deploy.ps1 -Tag v3 -Migrate` | The same, but first runs the database migrations as a one-off Fargate task (use it when `drizzle/` has new files) |
+| `.\deploy.ps1 -Rollback 3` | Points the service back at task definition revision 3, with no build |
+| `.\deploy-function.ps1` | Type-checks, bundles and uploads a new version of the `simventory-followup` Lambda function |
 
 ## Project layout
 
@@ -79,8 +120,15 @@ lib/
   queries.ts        all database reads (each checks the session first)
   actions/          Server Actions: all database writes (each re-checks the role)
   session.ts        encrypted cookie session (iron-session)
+functions/
+  followup/         Lambda: finds late purchase orders (runs in the VPC, next to the database)
+  followup-notify/  Lambda: turns that list into an email and publishes it to SNS
 proxy.ts            redirects to /login when there's no session cookie
 scripts/            migrate.mjs and seed.mjs: plain Node, so they also run in the container
+Dockerfile          multi-stage build of the standalone Next.js server
+compose.yaml        local Postgres and app containers
+deploy.ps1          builds, pushes and rolls out the app on ECS
+deploy-function.ps1 bundles and uploads the follow-up Lambda function
 ```
 
 ### How the pieces fit
@@ -88,3 +136,4 @@ scripts/            migrate.mjs and seed.mjs: plain Node, so they also run in th
 - **Reads** happen in Server Components through `lib/queries.ts`. Data is always read fresh. With Next 16's Cache Components, anything that reads the session or the database sits inside a `<Suspense>` boundary, so the page shell loads instantly and data streams in.
 - **Writes** are Server Actions in `lib/actions/`. Each one checks the user's role on the server; hiding a button in the UI is not security.
 - **Stock changes** always update `items.quantity_on_hand` and insert a `stock_movements` row in the same database transaction, so the history always adds up.
+- **The follow-up job** reads the database directly rather than through `lib/queries.ts`, because those queries require a logged-in session and a schedule has none. It only reads, so it does no harm if AWS runs it twice. It's split into two functions so that the one inside the VPC needs no internet access: Lambda passes its result to `followup-notify`, which runs outside the VPC and can reach SNS.
