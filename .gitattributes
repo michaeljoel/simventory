@@ -1,0 +1,3 @@
+# Use LF line endings everywhere, also in Windows checkouts, so Biome and
+# GitHub's Linux runners see the same files you do.
+* text=auto eol=lf

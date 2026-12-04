@@ -23,7 +23,9 @@ export async function handler(event: DestinationEvent) {
 
   const blocks = overdue.map((o) => {
     const days = `${o.daysWaiting} day${o.daysWaiting === 1 ? "" : "s"}`;
-    const contact = [o.contactName, o.phone, o.email].filter(Boolean).join(", ");
+    const contact = [o.contactName, o.phone, o.email]
+      .filter(Boolean)
+      .join(", ");
     return [
       `PO #${o.purchaseOrderId}: ${o.supplier}, waiting ${days} ($${o.total.toFixed(2)})`,
       `  Contact: ${contact || "no contact details on file"}`,
