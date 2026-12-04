@@ -12,7 +12,10 @@
     "db:migrate": "node --env-file-if-exists=.env scripts/migrate.mjs",
     "db:seed": "node --env-file-if-exists=.env scripts/seed.mjs",
     "db:studio": "drizzle-kit studio",
-    "typecheck": "tsc --noEmit"
+    "typecheck": "tsc --noEmit",
+    "followup:local": "node --env-file-if-exists=.env --import tsx functions/followup/run-local.ts",
+    "build:followup": "esbuild functions/followup/index.ts --bundle --platform=node --target=node22 --format=cjs --outfile=dist/followup/index.js",
+    "build:notify": "esbuild functions/followup-notify/index.ts --bundle --platform=node --target=node22 --format=cjs --external:@aws-sdk/* --outfile=dist/followup-notify/index.js"
   },
   "dependencies": {
     "bcryptjs": "^3.0.3",
@@ -34,6 +37,7 @@
     "zod": "^4.6.7"
   },
   "devDependencies": {
+    "@aws-sdk/client-sns": "^3.1184.0",
     "@biomejs/biome": "2.4.2",
     "@tailwindcss/turbopack": "4.3.3",
     "@types/node": "^20",
@@ -41,6 +45,7 @@
     "@types/react-dom": "^19",
     "dotenv": "^18.0.10",
     "drizzle-kit": "^0.31.11",
+    "esbuild": "^0.28.2",
     "tailwindcss": "4.3.3",
     "tsx": "^4.23.15",
     "typescript": "^5"
