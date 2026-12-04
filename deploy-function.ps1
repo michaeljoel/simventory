@@ -5,8 +5,8 @@
   .\deploy-function.ps1
 #>
 param(
-  [string]$Region = "us-east-1",
-  [string]$FunctionName = "simventory-followup"
+  [string]$region = "us-east-1",
+  [string]$functionName = "simventory-followup"
 )
 
 $ErrorActionPreference = "Stop"
@@ -22,12 +22,12 @@ Write-Step "Bundling"
 npm run build:followup; Assert-Exit "build:followup"
 Compress-Archive -Path dist\followup\index.js -DestinationPath dist\followup.zip -Force
 
-Write-Step "Uploading to $FunctionName"
-aws lambda update-function-code --function-name $FunctionName --zip-file fileb://dist/followup.zip --region $Region --query "CodeSize" --output text
+Write-Step "Uploading to $functionName"
+aws lambda update-function-code --function-name $functionName --zip-file fileb://dist/followup.zip --region $region --query "CodeSize" --output text
 Assert-Exit "update-function-code"
-aws lambda wait function-updated --function-name $FunctionName --region $Region
+aws lambda wait function-updated --function-name $functionName --region $region
 Assert-Exit "waiting for the update"
 
-$modified = aws lambda get-function-configuration --function-name $FunctionName --region $Region --query "LastModified" --output text
+$modified = aws lambda get-function-configuration --function-name $functionName --region $region --query "LastModified" --output text
 Write-Host "`nDeployed. LastModified: $modified" -ForegroundColor Green
-Write-Host "Watch the next run with: aws logs tail /aws/lambda/$FunctionName --follow --region $Region"
+Write-Host "Watch the next run with: aws logs tail /aws/lambda/$functionName --follow --region $region"

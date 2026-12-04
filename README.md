@@ -96,13 +96,13 @@ The follow-up Lambda functions have their own environment variables, set on each
 
 ## Deploying
 
-Both scripts are PowerShell. They expect the AWS resources from the guides to exist already. The default region is `us-east-1`; pass `-Region` to change it.
+Both scripts are PowerShell. They expect the AWS resources from the guides to exist already. The default region is `us-east-1`; pass `-region` to change it.
 
 | Command | What it does |
 |---|---|
-| `.\deploy.ps1 -Tag v2` | Builds the image, pushes it to ECR, registers a new task definition revision, rolls out the ECS service and checks `/api/health` |
-| `.\deploy.ps1 -Tag v3 -Migrate` | The same, but first runs the database migrations as a one-off Fargate task (use it when `drizzle/` has new files) |
-| `.\deploy.ps1 -Rollback 3` | Points the service back at task definition revision 3, with no build |
+| `.\deploy.ps1 -tag v2` | Builds the image, pushes it to ECR, registers a new task definition revision, rolls out the ECS service and checks `/api/health` |
+| `.\deploy.ps1 -tag v3 -migrate` | The same, but first runs the database migrations as a one-off Fargate task (use it when `drizzle/` has new files) |
+| `.\deploy.ps1 -rollback 3` | Points the service back at task definition revision 3, with no build |
 | `.\deploy-function.ps1` | Type-checks, bundles and uploads a new version of the `simventory-followup` Lambda function |
 
 ## Project layout
