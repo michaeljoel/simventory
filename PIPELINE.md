@@ -1053,13 +1053,19 @@ A second deploy now **waits** for the first to finish, then runs. `cancel-in-pro
 
 If a new version crashes on start or fails its health checks, ECS keeps replacing the task, and by default it never gives up. The **deployment circuit breaker** notices repeated failures, marks the deployment `FAILED`, and with `rollback=true` **puts the previous revision back**. The deploy job sees `FAILED` and goes red, and the app keeps running on the old version.
 
-Turn it on once, from PowerShell:
+It may already be on: when you create a service in the console, it usually turns on the circuit breaker with rollback, and sets the percentages below, by default. Check first:
+
+```powershell
+aws ecs describe-services --cluster simventory --services simventory-service --query 'services[0].deploymentConfiguration'
+```
+
+If the output shows `"enable": true`, `"rollback": true`, `"minimumHealthyPercent": 100` and `"maximumPercent": 200`, there's nothing to do; skip to the next paragraph. Otherwise, turn it on once, from PowerShell:
 
 ```powershell
 aws ecs update-service --cluster simventory --service simventory-service --deployment-configuration "deploymentCircuitBreaker={enable=true,rollback=true},maximumPercent=200,minimumHealthyPercent=100"
 ```
 
-(Or in the console: **ECS → simventory-service → Update service → Deployment options → Deployment failure detection → Use the Amazon ECS deployment circuit breaker**, with **Rollback on failures** ticked.)
+(Or in the console: **ECS → simventory-service → Update service → Deployment configuration**. Under **Deployment failure detection**, a section of its own below **Deployment options**, tick **Use the Amazon ECS deployment circuit breaker** and **Rollback on failures**. The two percentages are under **Deployment options**.)
 
 `minimumHealthyPercent=100` and `maximumPercent=200` mean ECS starts the new task **alongside** the old one, and only stops the old one once the new one is healthy. With one task, that's a deploy without downtime.
 
