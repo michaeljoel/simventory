@@ -4,11 +4,12 @@ Simple inventory management for restaurants: track ingredients and supplies, see
 
 Built with **Next.js 16**, **PostgreSQL** (via Drizzle ORM), **shadcn/ui** and **Tailwind CSS 4**. It's designed to be packaged in a Docker container and deployed to **AWS ECS Fargate** with **Amazon RDS**, plus a scheduled **AWS Lambda** job that emails managers about late deliveries.
 
-Three step-by-step guides cover the AWS side:
+Four step-by-step guides cover the AWS side:
 
 - **[CONTAINERIZE.md](CONTAINERIZE.md)**: Docker, Docker Compose, ECR, RDS, Secrets Manager, a load balancer and ECS Fargate
 - **[SERVERLESS.md](SERVERLESS.md)**: the order follow-up reminder, built with Lambda, SNS, Lambda destinations and EventBridge Scheduler
 - **[PIPELINE.md](PIPELINE.md)**: a GitHub Actions pipeline that tests the image and deploys every push to `main`, with keyless AWS access (OIDC) and an approval step for database migrations
+- **[OPERATIONS.md](OPERATIONS.md)**: running it safely: structured logs, CloudWatch alarms for error rates, failed logins and failed functions, security hardening, and a budget that matches the real cost
 
 ## Features
 
