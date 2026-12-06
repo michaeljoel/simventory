@@ -9,6 +9,15 @@ on:
 # The default for every job: read the code, nothing else.
 permissions:
   contents: read
+  
+env:
+  AWS_REGION: ${{ vars.AWS_REGION }}
+  ECR_REPOSITORY: ${{ vars.ECR_REPOSITORY }}
+  ECS_CLUSTER: ${{ vars.ECS_CLUSTER }}
+  ECS_SERVICE: ${{ vars.ECS_SERVICE }}
+  TASK_FAMILY: ${{ vars.TASK_FAMILY }}
+  APP_URL: ${{ vars.APP_URL }}
+
 
 jobs:
   test:
@@ -53,16 +62,40 @@ jobs:
           retention-days: 1 # only the deploy job needs it
           compression-level: 0 # already gzipped
 
-  whoami:
+  deploy:
     needs: test
     if: github.event_name != 'pull_request'
     runs-on: ubuntu-latest
+    timeout-minutes: 30
     permissions:
       contents: read
       id-token: write
     steps:
+      - uses: actions/download-artifact@v8
+        with:
+          name: image
+
       - uses: aws-actions/configure-aws-credentials@v6
         with:
           role-to-assume: ${{ vars.AWS_ROLE_ARN }}
           aws-region: ${{ vars.AWS_REGION }}
-      - run: aws sts get-caller-identity
+
+      - name: Log in to ECR
+        id: ecr
+        uses: aws-actions/amazon-ecr-login@v2
+
+      - name: Push the image
+        id: push
+        env:
+          IMAGE: ${{ steps.ecr.outputs.registry }}/${{ vars.ECR_REPOSITORY }}:${{ github.sha }}
+        run: |
+          if aws ecr describe-images --repository-name "$ECR_REPOSITORY" \
+               --image-ids imageTag="$GITHUB_SHA" >/dev/null 2>&1; then
+            echo "$IMAGE is already in ECR (a re-run): not pushing it again."
+          else
+            gunzip -c image.tar.gz | docker load
+            docker tag simventory:ci "$IMAGE"
+            docker push "$IMAGE"
+          fi
+          echo "image=$IMAGE" >> "$GITHUB_OUTPUT"
+
