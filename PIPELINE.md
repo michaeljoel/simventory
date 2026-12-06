@@ -387,7 +387,19 @@ gh api repos/<github-user>/simventory --jq '.created_at, .owner.id, .id'
 
 ### 5c. Create the deploy role
 
-**IAM → Roles → Create role → Web identity**, provider `token.actions.githubusercontent.com`, audience `sts.amazonaws.com`. Skip adding permissions for now, name it **`simventory-github-deploy`**, and create it. Then open the role, go to **Trust relationships → Edit trust policy**, and make sure it checks both the audience and your exact `sub`:
+**IAM → Roles → Create role → Web identity**, then fill in:
+
+| Setting | Value |
+|---|---|
+| Identity provider | `token.actions.githubusercontent.com` |
+| Audience | `sts.amazonaws.com` |
+| GitHub organization | your GitHub user name (required; for a personal account the "organization" is you) |
+| GitHub repository | `simventory` |
+| GitHub branch | `main` |
+
+Skip adding permissions for now, name it **`simventory-github-deploy`**, and create it.
+
+The wizard writes a trust policy from those fields, typically a `StringLike` match on the older `sub` format from 5b (`repo:<github-user>/simventory:ref:refs/heads/main`). A repository from after 15 July 2026 sends the newer format, which that pattern doesn't match. Open the role, go to **Trust relationships → Edit trust policy**, and replace it so it checks both the audience and your exact `sub`:
 
 ```json
 {
