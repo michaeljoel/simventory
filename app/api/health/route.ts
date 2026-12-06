@@ -1,6 +1,7 @@
 import { sql } from "drizzle-orm";
 import { connection } from "next/server";
 import { db } from "@/db";
+import { errorFields, log } from "@/lib/log";
 
 /*
  * GET /api/health: used by Docker healthchecks and the AWS load balancer.
@@ -14,7 +15,10 @@ export async function GET() {
     await db.execute(sql`select 1`);
     return Response.json({ status: "ok", database: "up" });
   } catch (error) {
-    console.error("Health check failed:", error);
+    log.error("health check failed", {
+      event: "health_failed",
+      ...errorFields(error),
+    });
     return Response.json(
       { status: "error", database: "down" },
       { status: 503 },

@@ -1,6 +1,25 @@
 import type { NextConfig } from "next";
 
+// Sent with every response. HSTS is left out until the site has HTTPS
+// (OPERATIONS.md, Lesson 12): over plain HTTP, browsers ignore it anyway.
+const securityHeaders = [
+  { key: "X-Frame-Options", value: "DENY" },
+  { key: "X-Content-Type-Options", value: "nosniff" },
+  { key: "Referrer-Policy", value: "strict-origin-when-cross-origin" },
+  {
+    key: "Permissions-Policy",
+    value: "camera=(), microphone=(), geolocation=(), payment=()",
+  },
+];
+
 const nextConfig: NextConfig = {
+  // Don't advertise the framework in an X-Powered-By header.
+  poweredByHeader: false,
+
+  async headers() {
+    return [{ source: "/:path*", headers: securityHeaders }];
+  },
+
   // Builds a self-contained server in .next/standalone (server.js plus only the
   // node_modules it needs). This is what goes in the production container.
   output: "standalone",
