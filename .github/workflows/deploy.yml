@@ -9,7 +9,7 @@ on:
 # The default for every job: read the code, nothing else.
 permissions:
   contents: read
-  
+
 env:
   AWS_REGION: ${{ vars.AWS_REGION }}
   ECR_REPOSITORY: ${{ vars.ECR_REPOSITORY }}
@@ -98,4 +98,78 @@ jobs:
             docker push "$IMAGE"
           fi
           echo "image=$IMAGE" >> "$GITHUB_OUTPUT"
+
+      - name: Register a task definition revision
+        id: taskdef
+        env:
+          IMAGE: ${{ steps.push.outputs.image }}
+        run: |
+          aws ecs describe-task-definition --task-definition "$TASK_FAMILY" \
+            --query taskDefinition --output json > current.json
+          echo "Based on $(jq -r '"\(.family):\(.revision) (\(.containerDefinitions[0].image))"' current.json)"
+          # Keep only the fields register-task-definition accepts (as deploy.ps1 does),
+          # and swap in the new image.
+          jq --arg image "$IMAGE" '
+            .containerDefinitions[0].image = $image
+            | {family, taskRoleArn, executionRoleArn, networkMode, containerDefinitions, volumes,
+               placementConstraints, requiresCompatibilities, cpu, memory, runtimePlatform, ephemeralStorage}
+            | with_entries(select(.value != null))' current.json > new.json
+          ARN=$(aws ecs register-task-definition --cli-input-json file://new.json \
+                  --query taskDefinition.taskDefinitionArn --output text)
+          echo "Registered ${ARN##*/}"
+          echo "arn=$ARN" >> "$GITHUB_OUTPUT"
+
+      - name: Run the migrations
+        env:
+          TASK_DEF: ${{ steps.taskdef.outputs.arn }}
+        run: |
+          # The service's own subnets and security group, so the task can reach RDS.
+          aws ecs describe-services --cluster "$ECS_CLUSTER" --services "$ECS_SERVICE" \
+            --query 'services[0].networkConfiguration' --output json > network.json
+          TASK=$(aws ecs run-task --cluster "$ECS_CLUSTER" --launch-type FARGATE \
+                   --task-definition "$TASK_DEF" --network-configuration file://network.json \
+                   --overrides '{"containerOverrides":[{"name":"app","command":["node","scripts/migrate.mjs"]}]}' \
+                   --started-by github-actions --query 'tasks[0].taskArn' --output text)
+          if [[ "$TASK" != arn:* ]]; then echo "::error::run-task didn't start the migrate task."; exit 1; fi
+          echo "Started ${TASK##*/}; waiting for it to finish"
+          aws ecs wait tasks-stopped --cluster "$ECS_CLUSTER" --tasks "$TASK"
+
+          read -r EXIT REASON < <(aws ecs describe-tasks --cluster "$ECS_CLUSTER" --tasks "$TASK" \
+            --query 'tasks[0].[containers[0].exitCode, stoppedReason]' --output text)
+
+          GROUP=$(jq -r '.containerDefinitions[0].logConfiguration.options["awslogs-group"]' new.json)
+          PREFIX=$(jq -r '.containerDefinitions[0].logConfiguration.options["awslogs-stream-prefix"]' new.json)
+          aws logs get-log-events --log-group-name "$GROUP" --log-stream-name "$PREFIX/app/${TASK##*/}" \
+            --query 'events[].message' --output text || true
+
+          if [[ "$EXIT" != "0" ]]; then
+            echo "::error::Migrations failed (exit code $EXIT, $REASON). The service was NOT updated."
+            exit 1
+          fi
+
+      - name: Deploy to ECS
+        env:
+          TASK_DEF: ${{ steps.taskdef.outputs.arn }}
+        run: |
+          aws ecs update-service --cluster "$ECS_CLUSTER" --service "$ECS_SERVICE" \
+            --task-definition "$TASK_DEF" --query service.serviceName --output text
+          DEADLINE=$((SECONDS + 15 * 60))
+          while (( SECONDS < DEADLINE )); do
+            read -r STATE RUNNING FAILED < <(aws ecs describe-services \
+              --cluster "$ECS_CLUSTER" --services "$ECS_SERVICE" \
+              --query "services[0].deployments[?taskDefinition=='$TASK_DEF'] | [0].[rolloutState, runningCount, failedTasks]" \
+              --output text)
+            echo "$STATE  running=$RUNNING failed=$FAILED"
+            case "$STATE" in
+              COMPLETED) exit 0 ;;
+              FAILED) echo "::error::The rollout failed. ECS rolled back to the previous version; see the service's Events tab."; exit 1 ;;
+            esac
+            sleep 15
+          done
+          echo "::error::The rollout didn't finish within 15 minutes. Check the service's Deployments and Events tabs."
+          exit 1
+
+      - name: Check /api/health
+        run: curl -fsS --retry 5 --retry-all-errors --retry-delay 5 "$APP_URL/api/health"
+
 
