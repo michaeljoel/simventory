@@ -20,7 +20,7 @@ export default function LoginPage() {
           <CardHeader>
             <CardTitle>Welcome back</CardTitle>
             <CardDescription>
-              Log in to manage your restaurant&apos;s stock.
+              Log in to manage your restaurant&apos;s stock and open orders.
             </CardDescription>
           </CardHeader>
           <CardContent>
