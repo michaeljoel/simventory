@@ -1,0 +1,58 @@
+name: Deploy the Lambda functions
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "functions/**"
+      - "db/schema.ts"
+      - "package-lock.json"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      id-token: write
+    concurrency:
+      group: lambda
+      cancel-in-progress: false
+    env:
+      AWS_REGION: ${{ vars.AWS_REGION }}
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          cache: npm
+
+      - run: npm ci
+      - run: npm run typecheck
+
+      - name: Bundle both functions
+        run: |
+          npm run build:followup
+          npm run build:notify
+          # -j: store index.js at the root of the zip, not under dist/...
+          zip -j dist/followup.zip dist/followup/index.js
+          zip -j dist/followup-notify.zip dist/followup-notify/index.js
+
+      - uses: aws-actions/configure-aws-credentials@v6
+        with:
+          role-to-assume: ${{ vars.AWS_ROLE_ARN }}
+          aws-region: ${{ vars.AWS_REGION }}
+
+      - name: Upload
+        run: |
+          for fn in followup followup-notify; do
+            echo "==> simventory-$fn"
+            aws lambda update-function-code --function-name "simventory-$fn" \
+              --zip-file "fileb://dist/$fn.zip" --query CodeSize --output text
+            aws lambda wait function-updated --function-name "simventory-$fn"
+          done
