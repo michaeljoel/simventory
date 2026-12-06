@@ -5,6 +5,11 @@ on:
     branches: [main]
   pull_request:
   workflow_dispatch:
+    inputs:
+      approve_migrations:
+        description: "Commit hash whose migrations you reviewed (leave empty if there are none)"
+        type: string
+        default: ""
 
 # The default for every job: read the code, nothing else.
 permissions:
@@ -18,8 +23,9 @@ env:
   TASK_FAMILY: ${{ vars.TASK_FAMILY }}
   APP_URL: ${{ vars.APP_URL }}
 
-
 jobs:
+  # ------------------------------------------------------------------ 1. test
+  # Runs on every push and pull request. No AWS access.
   test:
     runs-on: ubuntu-latest
     timeout-minutes: 20
@@ -62,14 +68,58 @@ jobs:
           retention-days: 1 # only the deploy job needs it
           compression-level: 0 # already gzipped
 
-  deploy:
+  # ------------------------------------------------------- 2. check-migrations
+  # Does this deploy bring migrations, and if so, has someone approved them?
+  check-migrations:
     needs: test
     if: github.event_name != 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      id-token: write # lets the job ask GitHub for an OIDC token for AWS
+    outputs:
+      migrate: ${{ steps.gate.outputs.migrate }}
+      deploy: ${{ steps.gate.outputs.deploy }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0 # full history, so the live commit can be compared
+
+      - uses: aws-actions/configure-aws-credentials@v6
+        with:
+          role-to-assume: ${{ vars.AWS_ROLE_ARN }}
+          aws-region: ${{ vars.AWS_REGION }}
+
+      - name: Find the live commit
+        id: live
+        run: |
+          TD=$(aws ecs describe-services --cluster "$ECS_CLUSTER" --services "$ECS_SERVICE" \
+                 --query 'services[0].taskDefinition' --output text)
+          IMAGE=$(aws ecs describe-task-definition --task-definition "$TD" \
+                 --query 'taskDefinition.containerDefinitions[0].image' --output text)
+          echo "Live: $IMAGE"
+          echo "sha=${IMAGE##*:}" >> "$GITHUB_OUTPUT"
+
+      - name: Look for new migrations
+        id: gate
+        env:
+          LIVE_SHA: ${{ steps.live.outputs.sha }}
+          APPROVED_SHA: ${{ inputs.approve_migrations }}
+        run: bash .github/migration-gate.sh
+
+  # ----------------------------------------------------------------- 3. deploy
+  deploy:
+    needs: check-migrations
+    if: needs.check-migrations.outputs.deploy == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 30
     permissions:
       contents: read
       id-token: write
+    concurrency:
+      group: production # one deploy at a time; a newer one waits its turn
+      cancel-in-progress: false
     steps:
       - uses: actions/download-artifact@v8
         with:
@@ -120,6 +170,7 @@ jobs:
           echo "arn=$ARN" >> "$GITHUB_OUTPUT"
 
       - name: Run the migrations
+        if: needs.check-migrations.outputs.migrate == 'true'
         env:
           TASK_DEF: ${{ steps.taskdef.outputs.arn }}
         run: |
@@ -172,4 +223,20 @@ jobs:
       - name: Check /api/health
         run: curl -fsS --retry 5 --retry-all-errors --retry-delay 5 "$APP_URL/api/health"
 
-
+      - name: Summary
+        if: always()
+        env:
+          IMAGE: ${{ steps.push.outputs.image }}
+          TASK_DEF: ${{ steps.taskdef.outputs.arn }}
+        run: |
+          {
+            echo "## Deploy"
+            echo "| | |"
+            echo "|---|---|"
+            echo "| Result | ${{ job.status }} |"
+            echo "| Commit | \`${GITHUB_SHA:0:7}\` |"
+            echo "| Image | \`${IMAGE:-not pushed}\` |"
+            echo "| Task definition | \`${TASK_DEF##*/}\` |"
+            echo "| Migrations | ${{ needs.check-migrations.outputs.migrate == 'true' && 'ran' || 'none new' }} |"
+            echo "| App | $APP_URL |"
+          } >> "$GITHUB_STEP_SUMMARY"
