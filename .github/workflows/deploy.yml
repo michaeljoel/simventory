@@ -40,8 +40,8 @@ jobs:
 
       - name: Smoke test
         run: bash .github/smoke-test.sh simventory:ci
-      
-            - name: Save the image
+
+      - name: Save the image
         if: github.event_name != 'pull_request'
         run: docker save simventory:ci | gzip > image.tar.gz
 
